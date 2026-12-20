@@ -218,6 +218,19 @@ let chans={},tm={},st=SB?'Подключаюсь…':'',late=0,gm=false,pdp=-1;
 const pf=(i,k,l,c)=>`<label class="fl ${c||''}"><input data-pa="${i}:${k}" value="${esc(S.pas[i][k])}" autocomplete="off"><span>${l}</span></label>`;
 const stat=m=>{if(m)st=m;else if(!SB)st='Только на этом устройстве';const e=document.getElementById('st');if(e)e.textContent=st};
 const rowOf=r=>Array.isArray(r)?r[0]:r;
+const errText=e=>((e&&(e.message||e.details))||String(e))+(e&&e.code?' ['+e.code+']':'')+(e&&e.hint?' — '+e.hint:'');
+async function diag(){
+  const m=document.getElementById('dg');if(!m)return;
+  if(!SB){m.textContent='Supabase не подключён: проверьте адрес и ключ в файле, а также что библиотека загрузилась (не блокирует ли её блокировщик рекламы).';return}
+  m.textContent='Проверяю…';
+  try{
+    const w=await SB.rpc('save_sheet',{p_code:'DIAG00',p_data:{t:1},p_v:Math.floor(Date.now()/1000),p_by:CID});
+    if(w.error){m.textContent='Запись не удалась: '+errText(w.error);return}
+    const g=await SB.rpc('get_sheet',{p_code:'DIAG00'});
+    if(g.error){m.textContent='Чтение не удалось: '+errText(g.error);return}
+    m.textContent=rowOf(g.data)?'Связь работает: запись и чтение в Supabase прошли ✓':'Запись прошла, но чтение пустое: проверьте SQL';
+  }catch(e){m.textContent='Сбой соединения: '+errText(e)}
+}
 function sched(c){clearTimeout(tm[c.id]);tm[c.id]=setTimeout(()=>push(c),500)}
 async function push(c){
   if(!SB||!c.dirty)return;
@@ -231,7 +244,7 @@ async function push(c){
     c.v=v;c.vb=CID;store();
     if(chans[c.code])chans[c.code].send({type:'broadcast',event:'ping',payload:{v}});
     stat('Синхронизировано');
-  }catch(e){c.dirty=true;stat('Нет связи, сохранено на устройстве');clearTimeout(tm[c.id]);tm[c.id]=setTimeout(()=>push(c),6000)}
+  }catch(e){c.dirty=true;stat('Не сохранено в Supabase: '+errText(e));clearTimeout(tm[c.id]);tm[c.id]=setTimeout(()=>push(c),6000)}
   c.busy=0;if(c.again)push(c);
 }
 function patchInputs(){
@@ -272,7 +285,7 @@ async function pull(c){
     apply(c,r);
     if(c.dirty)sched(c);
     stat('Подключено');
-  }catch(e){stat('Нет связи')}
+  }catch(e){stat('Ошибка чтения: '+errText(e))}
 }
 function sub(c){
   if(!SB||chans[c.code])return;
@@ -294,11 +307,11 @@ async function getCode(){
     const {data,error}=await SB.rpc('get_sheet',{p_code:code});
     if(error)throw error;
     const r=rowOf(data);
-    if(!r){m.textContent='Код не найден.';return}
+    if(!r){m.textContent='Код не найден: сервер на связи, но листка с таким кодом в базе нет. Проверьте код и что листок сохранился на первом устройстве.';return}
     const c={id:Date.now().toString(36),code,host:false,v:r.ver,vb:r.author,dirty:false,s:newS()};
     c.s=norm(typeof r.payload==='string'?JSON.parse(r.payload):r.payload);
     DB.chars.push(c);store();sub(c);gm=false;render();
-  }catch(e){m.textContent='Нет связи или ошибка сервера.'}
+  }catch(e){m.textContent='Ошибка: '+errText(e)}
 }
 function exportAll(){
   const b=new Blob([JSON.stringify(DB)],{type:'application/json'}),a=document.createElement('a');
@@ -318,7 +331,7 @@ const blk=(c,h)=>`<section class="blk ${c}">${h}</section>`;
 const home=()=>{
   const nm=c=>esc(c.s.f.name)||'Без имени';
   const sub=c=>[c.s.f.cls,c.s.f.lvl?c.s.f.lvl+' ур.':''].filter(Boolean).map(esc).join(', ');
-  return `<div class="hm"><button class="add" data-act="new">Добавить листок персонажа</button><button class="btn" data-act="get" style="width:100%;max-width:360px">Получить по коду</button>${gm?`<div style="width:100%;max-width:360px"><input id="cin" class="ci" maxlength="8" placeholder="КОД" autocomplete="off" autocapitalize="characters"><button class="btn red" data-act="getgo" style="width:100%">Получить</button><p id="cmsg" class="hint"></p></div>`:''}</div>`+`<p class="hint" style="text-align:center">${SB?(DB.chars.length?'Листки хранятся в Supabase и закреплены за этим устройством.':'Здесь пока пусто: создайте листок или получите его по коду.'):'Сервер не подключён: листки хранятся только на этом устройстве.'}</p>`+(DB.chars.length?`<h2>Ваши листки</h2>`+DB.chars.map((c,i)=>`<div class="cc"><button class="cb" data-act="open" data-i="${i}"><span>${nm(c)}</span><small>${sub(c)}${sub(c)?' · ':''}код ${c.code}</small></button><button class="x" data-act="cdel" data-i="${i}" aria-label="Удалить листок" style="padding:0 14px">${pdel===i?'Точно?':'×'}</button></div>`).join(''):'')+`<h2>Резервная копия</h2><div class="bar"><button class="btn" data-act="exp">Сохранить файл</button><label class="btn" style="display:flex;align-items:center">Загрузить<input id="imp" type="file" accept=".json" hidden></label></div>`;
+  return `<div class="hm"><button class="add" data-act="new">Добавить листок персонажа</button><button class="btn" data-act="get" style="width:100%;max-width:360px">Получить по коду</button>${gm?`<div style="width:100%;max-width:360px"><input id="cin" class="ci" maxlength="8" placeholder="КОД" autocomplete="off" autocapitalize="characters"><button class="btn red" data-act="getgo" style="width:100%">Получить</button><p id="cmsg" class="hint"></p></div>`:''}</div>`+`<p class="hint" style="text-align:center">${SB?(DB.chars.length?'Листки хранятся в Supabase и закреплены за этим устройством.':'Здесь пока пусто: создайте листок или получите его по коду.'):'Сервер не подключён: листки хранятся только на этом устройстве.'}</p><div style="text-align:center"><button class="btn" data-act="diag">Проверить связь с Supabase</button><p id="dg" class="hint"></p></div>`+(DB.chars.length?`<h2>Ваши листки</h2>`+DB.chars.map((c,i)=>`<div class="cc"><button class="cb" data-act="open" data-i="${i}"><span>${nm(c)}</span><small>${sub(c)}${sub(c)?' · ':''}код ${c.code}</small></button><button class="x" data-act="cdel" data-i="${i}" aria-label="Удалить листок" style="padding:0 14px">${pdel===i?'Точно?':'×'}</button></div>`).join(''):'')+`<h2>Резервная копия</h2><div class="bar"><button class="btn" data-act="exp">Сохранить файл</button><label class="btn" style="display:flex;align-items:center">Загрузить<input id="imp" type="file" accept=".json" hidden></label></div>`;
 };
 function render(){
   const nv=document.getElementById('nav');
@@ -348,6 +361,7 @@ document.addEventListener('click',e=>{
   if(d.act!=='pdel')pdp=-1;
   if(d.act==='get'){gm=!gm;render();if(gm)setTimeout(()=>{const e=document.getElementById('cin');if(e)e.focus()},0);return}
   if(d.act==='getgo'){getCode();return}
+  if(d.act==='diag'){diag();return}
   if(d.act==='exp'){exportAll();return}
   if(d.act==='padd'){S.pas.push({o:true});save();render();return}
   if(d.act==='ptog'){S.pas[+d.i].o=!S.pas[+d.i].o;save();render();return}
